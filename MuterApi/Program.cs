@@ -1,12 +1,10 @@
 ﻿using MuterApi;
 using NAudio.CoreAudioApi;
+using System;
 using System.Data;
 using System.Diagnostics;
-using System.Drawing;
 using System.Drawing.Imaging;
-using System.IO;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -25,15 +23,9 @@ namespace MuterApi
         public int Id { get; set; }
         public string? ProcessName { get; set; }
         public string? MainWindowTitle { get; set; }
-        public string? Description { get; set; }
         public string? Product { get; set; }
-    }
-
-    public class ProcessGroup
-    {
-        public string? GroupName { get; set; }
-        public string? GroupIcon { get; set; }
-        public List<ProcessInfo> Instances { get; set; } = new();
+        public bool? Muted { get; set; }
+        public string? Icon { get; set; }
     }
 
     public class Command
@@ -45,8 +37,7 @@ namespace MuterApi
 
 [JsonSourceGenerationOptions(WriteIndented = false)]
 [JsonSerializable(typeof(ApiResponse))]
-[JsonSerializable(typeof(ProcessGroup))]
-[JsonSerializable(typeof(List<ProcessGroup>))]
+[JsonSerializable(typeof(Dictionary<string, List<ProcessInfo>>))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 internal partial class AppJsonContext : JsonSerializerContext { }
 
@@ -107,11 +98,6 @@ class Program
             if (command.Action == "GET_PROCESSES_LIST")
             {
                 GetProcessesList(command);
-            }
-
-            if (command.Action.StartsWith("MUTE_PID"))
-            {
-                MutePid(command);
             }
 
             if (command.Action.StartsWith("MUTE_PROCESS"))
@@ -234,100 +220,44 @@ class Program
         });
     }
 
-    static void MutePid(Command command)
-    {
-        if (int.TryParse(command.Action.Split(' ')[1], out int pid))
-        {
-            var enumerator = new MMDeviceEnumerator();
-            var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-            var sessions = device.AudioSessionManager.Sessions;
-
-            for (int i = 0; i < sessions.Count; i++)
-            {
-                var session = sessions[i];
-
-                if (session.GetProcessID == pid)
-                {
-                    session.SimpleAudioVolume.Mute = !session.SimpleAudioVolume.Mute;
-
-                    ApiResponse response = new()
-                    {
-                        RequestId = command.RequestId,
-                        Action = command.Action,
-                        Status = "SUCCESS",
-                        Data = new Dictionary<string, string>
-                        {
-                            ["message"] = $"Toggled mute for PID {pid}"
-                        }
-                    };
-
-                    WriteResponse(response);
-                }
-            }
-        }
-    }
-
     static void GetProcessesList(Command command)
     {
-        var rawProcesses = Process.GetProcesses();
+        var processes = Process.GetProcesses();
 
-        var namesWithWindows = rawProcesses
-            .Where(p => !string.IsNullOrWhiteSpace(p.MainWindowTitle) && !EXCLUDED_PROCESSES.Contains(p.ProcessName))
-            .Select(p => p.ProcessName)
-            .Distinct()
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var relevantProcesses = rawProcesses
-            .Where(p => namesWithWindows.Contains(p.ProcessName))
-            .ToList();
-
-        var groupedResult = relevantProcesses
-            .GroupBy(p => p.ProcessName)
-            .Select(group =>
+        var relatedProcesses = processes
+            .Where(process => !string.IsNullOrWhiteSpace(process.MainWindowTitle) && !EXCLUDED_PROCESSES.Contains(process.ProcessName))
+            .Select(process =>
             {
-                string? groupIcon = null;
-                var instances = new List<ProcessInfo>();
+                var icon = GetIconBase64(process.MainWindowHandle);
+                var isMuted = IsProcessMuted(process.Id);
 
-                foreach (var p in group)
+                try
                 {
-                    if (groupIcon == null && p.MainWindowHandle != IntPtr.Zero)
-                    {
-                        groupIcon = GetIconBase64(p.MainWindowHandle);
-                    }
+                    var module = process.MainModule;
+                    var info = module?.FileVersionInfo;
 
-                    try
+                    return new ProcessInfo
                     {
-                        var module = p.MainModule;
-                        var info = module?.FileVersionInfo;
-
-                        instances.Add(new ProcessInfo
-                        {
-                            Id = p.Id,
-                            ProcessName = group.Key,
-                            MainWindowTitle = p.MainWindowTitle,
-                            Description = info?.FileDescription,
-                            Product = info?.ProductName
-                        });
-                    }
-                    catch
-                    {
-                        instances.Add(new ProcessInfo
-                        {
-                            Id = p.Id,
-                            ProcessName = group.Key,
-                            MainWindowTitle = p.MainWindowTitle
-                        });
-                    }
+                        Id = process.Id,
+                        ProcessName = process.ProcessName,
+                        MainWindowTitle = process.MainWindowTitle,
+                        Product = info?.ProductName,
+                        Muted = isMuted,
+                        Icon = icon,
+                    };
                 }
-
-                return new ProcessGroup
+                catch
                 {
-                    GroupName = group.Key,
-                    GroupIcon = groupIcon,
-                    Instances = instances
-                };
+                    return new ProcessInfo
+                    {
+                        Id = process.Id,
+                        ProcessName = process.ProcessName,
+                        MainWindowTitle = process.MainWindowTitle,
+                        Muted = isMuted,
+                        Icon = icon,
+                    };
+                }
             })
-            .OrderBy(g => g.GroupName)
             .ToList();
 
         ApiResponse response = new()
@@ -335,7 +265,10 @@ class Program
             RequestId = command.RequestId,
             Action = command.Action,
             Status = "SUCCESS",
-            Data = groupedResult,
+            Data = new Dictionary<string, List<ProcessInfo>>
+            {
+                ["processes"] = relatedProcesses
+            },
         };
 
         WriteResponse(response);
@@ -362,12 +295,14 @@ class Program
             }
         }
         catch { }
+
         return null;
     }
 
     static void WriteResponse(ApiResponse payload)
     {
         string json = JsonSerializer.Serialize(payload, jsonSerializerOptions);
+
         lock (_consoleLock)
         {
             Console.WriteLine(json);
@@ -390,5 +325,33 @@ class Program
         {
             return null;
         }
+    }
+
+    private static bool IsProcessMuted(int processId)
+    {
+        try
+        {
+            using (var enumerator = new MMDeviceEnumerator())
+            using (var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia))
+            {
+                var sessions = device.AudioSessionManager.Sessions;
+                for (int i = 0; i < sessions.Count; i++)
+                {
+                    using (var session = sessions[i])
+                    {
+                        if (session.GetProcessID == (uint)processId)
+                        {
+                            return session.SimpleAudioVolume.Mute;
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // If we can't access audio sessions, assume false or handle accordingly
+        }
+
+        return false;
     }
 }
