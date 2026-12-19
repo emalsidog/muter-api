@@ -224,7 +224,7 @@ class Program
 
             var process = Process.GetProcessById((int)sessionPid);
 
-            var icon = GetIconBase64(process.MainWindowHandle);
+            var icon = GetIconBase64(process.ProcessName);
             var isMuted = IsProcessMuted(process.Id);
 
             try
@@ -269,9 +269,15 @@ class Program
         WriteResponse(response);
     }
 
-    private static string? GetIconBase64(IntPtr hWnd)
+    private static string? GetIconBase64(string processName)
     {
-        if (hWnd == IntPtr.Zero) return null;
+        Process process = Process.GetProcessesByName(processName).First((process) => process.MainWindowHandle != 0);
+        IntPtr hWnd = process.MainWindowHandle;
+
+        if (hWnd == IntPtr.Zero)
+        { 
+            return null;
+        }
 
         try
         {
