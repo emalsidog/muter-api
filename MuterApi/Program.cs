@@ -169,39 +169,24 @@ class Program
 
     static void MuteProcess(Command command)
     {
-        string targetName = command.Action.Split(" ")[1].Trim().ToLower();
+        uint targetPid = uint.Parse(command.Action.Split(" ")[1].Trim());
 
         using (var enumerator = new MMDeviceEnumerator())
         using (var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia))
         {
             var sessions = device.AudioSessionManager.Sessions;
+
             for (int i = 0; i < sessions.Count; i++)
             {
                 var session = sessions[i];
+
                 try
                 {
-                    // 1. Try the EAC-Safe Identifier check first (No process handle needed)
-                    string identifier = session.GetSessionIdentifier.ToLower();
-
-                    // We check if the process name is inside the path string
-                    if (identifier.Contains("\\" + targetName + ".exe"))
-                    {
-                        session.SimpleAudioVolume.Mute = !session.SimpleAudioVolume.Mute;
-                        continue; // Match found, move to next session
-                    }
-
-                    // 2. Fallback: Only if the identifier didn't match, check the PID
-                    // (Useful for some system sounds or edge cases where the path is weird)
                     uint pid = session.GetProcessID;
-                    if (pid != 0)
+
+                    if (pid == targetPid)
                     {
-                        using (var p = Process.GetProcessById((int)pid))
-                        {
-                            if (p.ProcessName.Equals(targetName, StringComparison.OrdinalIgnoreCase))
-                            {
-                                session.SimpleAudioVolume.Mute = !session.SimpleAudioVolume.Mute;
-                            }
-                        }
+                        session.SimpleAudioVolume.Mute = !session.SimpleAudioVolume.Mute; 
                     }
                 }
                 catch { }
@@ -215,50 +200,60 @@ class Program
             Status = "SUCCESS",
             Data = new Dictionary<string, string>
             {
-                ["message"] = $"Toggled mute for PID {targetName}"
+                ["message"] = $"Toggled mute for PID {targetPid}"
             },
         });
     }
 
     static void GetProcessesList(Command command)
     {
-        var processes = Process.GetProcesses();
+        var enumerator = new MMDeviceEnumerator();
+        var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        var sessions = device.AudioSessionManager.Sessions;
+        var relatedProcesses = new List<ProcessInfo>();
 
-        var relatedProcesses = processes
-            .Where(process => !string.IsNullOrWhiteSpace(process.MainWindowTitle) && !EXCLUDED_PROCESSES.Contains(process.ProcessName))
-            .Select(process =>
+        for (int i = 0; i < sessions.Count; i++)
+        {
+            var session = sessions[i];
+            var sessionPid = session.GetProcessID;
+
+            if (sessionPid == 0)
             {
-                var icon = GetIconBase64(process.MainWindowHandle);
-                var isMuted = IsProcessMuted(process.Id);
+                continue;
+            }
 
-                try
-                {
-                    var module = process.MainModule;
-                    var info = module?.FileVersionInfo;
+            var process = Process.GetProcessById((int)sessionPid);
 
-                    return new ProcessInfo
-                    {
-                        Id = process.Id,
-                        ProcessName = process.ProcessName,
-                        MainWindowTitle = process.MainWindowTitle,
-                        Product = info?.ProductName,
-                        Muted = isMuted,
-                        Icon = icon,
-                    };
-                }
-                catch
+            var icon = GetIconBase64(process.MainWindowHandle);
+            var isMuted = IsProcessMuted(process.Id);
+
+            try
+            {
+                var module = process.MainModule;
+                var info = module?.FileVersionInfo;
+
+                relatedProcesses.Add(new ProcessInfo
                 {
-                    return new ProcessInfo
-                    {
-                        Id = process.Id,
-                        ProcessName = process.ProcessName,
-                        MainWindowTitle = process.MainWindowTitle,
-                        Muted = isMuted,
-                        Icon = icon,
-                    };
-                }
-            })
-            .ToList();
+                    Id = process.Id,
+                    ProcessName = process.ProcessName,
+                    MainWindowTitle = process.MainWindowTitle,
+                    Product = info?.ProductName,
+                    Muted = isMuted,
+                    Icon = icon,
+                });
+            }
+            catch
+            {
+                relatedProcesses.Add(new ProcessInfo
+                {
+                    Id = process.Id,
+                    ProcessName = process.ProcessName,
+                    MainWindowTitle = process.MainWindowTitle,
+                    Muted = isMuted,
+                    Icon = icon,
+                });
+            }
+        }
 
         ApiResponse response = new()
         {
