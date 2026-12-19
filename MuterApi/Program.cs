@@ -26,6 +26,7 @@ namespace MuterApi
         public string? Product { get; set; }
         public bool? Muted { get; set; }
         public string? Icon { get; set; }
+        public float? Volume { get; set; }
     }
 
     public class Command
@@ -240,6 +241,7 @@ class Program
                     Product = info?.ProductName,
                     Muted = isMuted,
                     Icon = icon,
+                    Volume = session.SimpleAudioVolume.Volume,
                 });
             }
             catch
@@ -251,6 +253,7 @@ class Program
                     MainWindowTitle = process.MainWindowTitle,
                     Muted = isMuted,
                     Icon = icon,
+                    Volume = session.SimpleAudioVolume.Volume,
                 });
             }
         }
