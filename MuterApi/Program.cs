@@ -169,29 +169,29 @@ class Program
 
     static void MuteProcess(Command command)
     {
-        uint targetPid = uint.Parse(command.Action.Split(" ")[1].Trim());
+        string targetName = command.Action.Split(" ")[1].Trim();
+        Process[] targetNameProcesses = Process.GetProcessesByName(targetName);
 
-        using (var enumerator = new MMDeviceEnumerator())
-        using (var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia))
+        var enumerator = new MMDeviceEnumerator();
+        var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        var sessions = device.AudioSessionManager.Sessions;
+
+        for (int i = 0; i < sessions.Count; i++)
         {
-            var sessions = device.AudioSessionManager.Sessions;
+            var session = sessions[i];
 
-            for (int i = 0; i < sessions.Count; i++)
+            try
             {
-                var session = sessions[i];
+                uint pid = session.GetProcessID;
 
-                try
+                if (targetNameProcesses.Any((process) => process.Id == pid))
                 {
-                    uint pid = session.GetProcessID;
-
-                    if (pid == targetPid)
-                    {
-                        session.SimpleAudioVolume.Mute = !session.SimpleAudioVolume.Mute; 
-                    }
+                    session.SimpleAudioVolume.Mute = !session.SimpleAudioVolume.Mute;
                 }
-                catch { }
             }
+            catch { }
         }
+        
 
         WriteResponse(new ApiResponse
         {
@@ -200,7 +200,7 @@ class Program
             Status = "SUCCESS",
             Data = new Dictionary<string, string>
             {
-                ["message"] = $"Toggled mute for PID {targetPid}"
+                ["message"] = $"Toggled mute for process name {targetName}"
             },
         });
     }
