@@ -31,8 +31,8 @@ namespace MuterApi.Protocol
                 RequestId = command.RequestId,
                 Action = command.Action,
                 Status = "FAILURE",
-                Data = new Dictionary<string, string> 
-                { 
+                Data = new Dictionary<string, string>
+                {
                     ["error"] = error
                 },
             });

@@ -4,52 +4,59 @@ using System.Diagnostics;
 
 namespace MuterApi.Audio
 {
-    internal class AudioSessionService
+    internal static class AudioSessionService
     {
         public static List<ProcessInfo> GetSessions()
         {
-            var enumerator = new MMDeviceEnumerator();
-            var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            using var enumerator = new MMDeviceEnumerator();
+            using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
             var sessions = device.AudioSessionManager.Sessions;
 
             var relatedProcesses = new List<ProcessInfo>();
 
             for (int i = 0; i < sessions.Count; i++)
             {
-                var session = sessions[i];
-                var sessionPid = session.GetProcessID;
-
-                if (sessionPid == 0)
+                try
                 {
-                    continue;
+                    using var session = sessions[i];
+                    var sessionPid = session.GetProcessID;
+
+                    if (sessionPid == 0)
+                    {
+                        continue;
+                    }
+
+                    var process = ProcessInspector.Inspect(
+                        sessionPid,
+                        session.SimpleAudioVolume.Volume,
+                        session.SimpleAudioVolume.Mute
+                    );
+
+                    relatedProcesses.Add(process);
                 }
-
-                var process = ProcessInspector.Inspect(
-                    sessionPid,
-                    session.SimpleAudioVolume.Volume,
-                    session.SimpleAudioVolume.Mute
-                );
-
-                relatedProcesses.Add(process);
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine(ex);
+                }
             }
 
             return relatedProcesses;
+
         }
 
         public static void ToggleMute(string processName)
         {
             Process[] targetNameProcesses = Process.GetProcessesByName(processName);
 
-            var enumerator = new MMDeviceEnumerator();
-            var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            using var enumerator = new MMDeviceEnumerator();
+            using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
             var sessions = device.AudioSessionManager.Sessions;
 
             for (int i = 0; i < sessions.Count; i++)
             {
-                var session = sessions[i];
-
                 try
                 {
+                    using var session = sessions[i];
                     uint pid = session.GetProcessID;
 
                     if (targetNameProcesses.Any((process) => process.Id == pid))
@@ -57,7 +64,10 @@ namespace MuterApi.Audio
                         session.SimpleAudioVolume.Mute = !session.SimpleAudioVolume.Mute;
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine(ex);
+                }
             }
         }
     }
