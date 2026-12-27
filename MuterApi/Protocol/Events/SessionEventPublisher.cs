@@ -17,6 +17,7 @@ namespace MuterApi.Protocol.Events
             watcher.SessionAdded += OnSessionAdded;
             watcher.SessionRemoved += OnSessionRemoved;
             watcher.SessionUpdated += OnSessionUpdated;
+            watcher.Reset += OnReset;
         }
 
         public void Subscribe(Command command)
@@ -45,6 +46,15 @@ namespace MuterApi.Protocol.Events
         {
             if (!_subscribed) return;
             _writer.WriteEvent(EventNames.SessionUpdated, new SessionUpdate { SessionId = info.SessionId, Volume = info.Volume, Muted = info.Muted });
+        }
+
+        private void OnReset()
+        {
+            if (!_subscribed) return;
+            _watcher.WithSnapshot(snapshot =>
+            {
+                _writer.WriteEvent(EventNames.SessionsReset, new Dictionary<string, List<ProcessInfo>> { ["processes"] = snapshot });
+            });
         }
     }
 }

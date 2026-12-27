@@ -11,13 +11,73 @@ namespace MuterApi.Audio
         private readonly MMDeviceEnumerator _enumerator = new();
         private MMDevice? _device;
         private AudioSessionManager? _manager;
+        private DeviceEventsHandler? _deviceHandler;
         private readonly ConcurrentDictionary<string, TrackedSession> _store = new();
 
         public event Action<ProcessInfo>? SessionAdded;
         public event Action<string>? SessionRemoved;
         public event Action<ProcessInfo>? SessionUpdated;
+        public event Action? Reset;
 
         public void Start()
+        {
+            _deviceHandler = new(this);
+            _enumerator.RegisterEndpointNotificationCallback(_deviceHandler);
+
+            Init();
+        }
+
+        public void SwitchDevice(string newDeviceId)
+        {
+            lock (_sync)
+            {
+                try
+                {
+                    if (newDeviceId == _device?.ID)
+                    {
+                        return;
+                    }
+
+                    if (_manager != null)
+                    {
+                        _manager.OnSessionCreated -= OnSessionCreated;
+                    }
+
+                    List<TrackedSession> oldSessions = [.. _store.Values];
+                    _store.Clear();
+                    
+
+                    foreach (var oldSession in oldSessions)
+                    {
+                        try
+                        {
+                            oldSession.Control.UnRegisterEventClient(oldSession.Handler);
+                            oldSession.Control.Dispose();
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.Error.WriteLine(ex);
+                        }
+                    }
+
+                    _manager?.Dispose();
+                    _device?.Dispose();
+
+                    _manager = null;
+                    _device = null;
+
+                    Init();
+
+                    Reset?.Invoke();
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine(ex);
+                }
+            }
+        }
+
+        private void Init()
         {
             MMDevice device = _enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
 
@@ -31,7 +91,7 @@ namespace MuterApi.Audio
             for (int i = 0; i < sessions.Count; i++)
             {
                 AudioSessionControl session = sessions[i];
-                Track(session);
+                Track(session, false);
             }
         }
 
@@ -40,7 +100,7 @@ namespace MuterApi.Audio
             try
             {
                 AudioSessionControl session = new(newSession);
-                Task.Run(() => Track(session));
+                Task.Run(() => Track(session, true));
             }
             catch (Exception ex)
             {
@@ -48,7 +108,7 @@ namespace MuterApi.Audio
             }
         }
 
-        private void Track(AudioSessionControl session)
+        private void Track(AudioSessionControl session, bool notify)
         {
             string? sessionId = null;
             bool added = false;
@@ -68,6 +128,12 @@ namespace MuterApi.Audio
 
                 lock (_sync)
                 {
+                    if (_device == null || !sessionId.StartsWith(_device.ID))
+                    {
+                        session.Dispose();
+                        return;
+                    }
+
                     SessionEventsHandler handler = new(this, sessionId);
 
                     if (!_store.TryAdd(sessionId, new TrackedSession { Control = session, Info = info, Handler = handler }))
@@ -78,7 +144,11 @@ namespace MuterApi.Audio
 
                     added = true;
                     session.RegisterEventClient(handler);
-                    SessionAdded?.Invoke(info);
+
+                    if (notify)
+                    {
+                        SessionAdded?.Invoke(info);
+                    }
                 }
             }
             catch (Exception ex)
