@@ -1,14 +1,21 @@
 ﻿using System.Text.Json;
 using MuterApi.Protocol;
 using MuterApi.Commands;
+using MuterApi.Audio;
+using MuterApi.Protocol.Events;
 
 class Program
 {
-    private static readonly CommandDispatcher dispatcher = new(new ResponseWriter());
-
     static void Main()
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+        var writer = new ResponseWriter();
+        var watcher = new AudioSessionWatcher();
+        var publisher = new SessionEventPublisher(watcher, writer);
+        var dispatcher = new CommandDispatcher(watcher, writer, publisher);
+
+        watcher.Start();
 
         while (true)
         {

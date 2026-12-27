@@ -28,7 +28,7 @@ namespace MuterApi.Processes
             }
         }
 
-        public static ProcessInfo Inspect(uint pid, float volume, bool muted)
+        public static ProcessInfo Inspect(uint pid, float volume, bool muted, string sessionId)
         {
             var process = Process.GetProcessById((int)pid);
             string? processPath = GetProcessPath(pid);
@@ -50,6 +50,7 @@ namespace MuterApi.Processes
             return new ProcessInfo
             {
                 Id = process.Id,
+                SessionId = sessionId,
                 ProcessName = process.ProcessName,
                 MainWindowTitle = process.MainWindowTitle,
                 Product = info?.ProductName,

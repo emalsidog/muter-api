@@ -1,15 +1,22 @@
 ﻿using MuterApi.Audio;
 using MuterApi.Processes;
 using MuterApi.Protocol;
+using MuterApi.Protocol.Events;
 
 namespace MuterApi.Commands
 {
-    internal class CommandDispatcher(ResponseWriter writer)
+    internal class CommandDispatcher(AudioSessionWatcher watcher, ResponseWriter writer, SessionEventPublisher publisher)
     {
         public void Handle(Command command)
         {
             try
             {
+                if (command.Action == "SUBSCRIBE_SESSIONS")
+                {
+                    publisher.Subscribe(command);
+                    return;
+                }
+
                 object? data = command.Action switch
                 {
                     "GET_ACTIVE_PROCESS" => GetActiveProcess(),
@@ -26,15 +33,20 @@ namespace MuterApi.Commands
             }
         }
 
-        private static Dictionary<string, string> MuteProcess(Command command)
+        private Dictionary<string, string> MuteProcess(Command command)
         {
 
             string processName = RequireArg(command, "processName");
-            AudioSessionService.ToggleMute(processName);
+            int affected = watcher.ToggleMute(processName);
+
+            if (affected == 0)
+            {
+                throw new InvalidOperationException($"No audio sessions for '{processName}'");
+            }
 
             return new Dictionary<string, string>
             {
-                ["message"] = $"Toggled mute for process name {processName}"
+                ["message"] = $"Toggled mute for process name {processName} (Affected: {affected})"
             };
         }
 
@@ -48,9 +60,11 @@ namespace MuterApi.Commands
             };
         }
 
-        private static Dictionary<string, List<ProcessInfo>> GetProcessesList()
+        private Dictionary<string, List<ProcessInfo>> GetProcessesList()
         {
-            return new Dictionary<string, List<ProcessInfo>> { ["processes"] = AudioSessionService.GetSessions() };
+            List<ProcessInfo> sessions = watcher.GetSessions();
+
+            return new Dictionary<string, List<ProcessInfo>> { ["processes"] = sessions };
         }
 
         private static string RequireArg(Command command, string key)

@@ -1,4 +1,5 @@
-﻿using System.Text.Json;
+﻿using MuterApi.Protocol.Events;
+using System.Text.Json;
 
 namespace MuterApi.Protocol
 {
@@ -38,7 +39,16 @@ namespace MuterApi.Protocol
             });
         }
 
-        private void Write(ApiResponse payload)
+        public void WriteEvent(string eventName, object? data)
+        {
+            Write(new ApiEvent
+            {
+                Event = eventName,
+                Data = data,
+            });
+        }
+
+        private static void Write(object payload)
         {
             string json = JsonSerializer.Serialize(payload, jsonSerializerOptions);
 
