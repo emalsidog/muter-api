@@ -2,6 +2,7 @@
 using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 
 namespace MuterApi.Audio
 {
@@ -13,6 +14,7 @@ namespace MuterApi.Audio
         private AudioSessionManager? _manager;
         private DeviceEventsHandler? _deviceHandler;
         private readonly ConcurrentDictionary<string, TrackedSession> _store = new();
+        private Timer? _cleanUpTimer;
 
         public event Action<ProcessInfo>? SessionAdded;
         public event Action<string>? SessionRemoved;
@@ -25,6 +27,7 @@ namespace MuterApi.Audio
             _enumerator.RegisterEndpointNotificationCallback(_deviceHandler);
 
             Init();
+            StartCleanUpTimer();
         }
 
         public void SwitchDevice(string newDeviceId)
@@ -45,7 +48,7 @@ namespace MuterApi.Audio
 
                     List<TrackedSession> oldSessions = [.. _store.Values];
                     _store.Clear();
-                    
+
 
                     foreach (var oldSession in oldSessions)
                     {
@@ -240,7 +243,7 @@ namespace MuterApi.Audio
                     }
                 }
 
-                allMuted = targetSessions.All(t => t.Info.Muted); ;
+                allMuted = targetSessions.All(t => t.Info.Muted);
             }
 
             foreach (TrackedSession targetSession in targetSessions)
@@ -276,6 +279,42 @@ namespace MuterApi.Audio
             }
 
             return processes;
+        }
+
+        private void StartCleanUpTimer()
+        {
+            _cleanUpTimer = new Timer(
+                callback: OnTickCleanUpTimer,
+                state: null,
+                dueTime: TimeSpan.FromSeconds(30),
+                period: TimeSpan.FromSeconds(30)
+            );
+        }
+
+        private void OnTickCleanUpTimer(object? state)
+        {
+            try
+            {
+                foreach (TrackedSession trackedSession in _store.Values)
+                {
+                    try
+                    {
+                        using Process _ = Process.GetProcessById(trackedSession.Info.Id);
+                    }
+                    catch (ArgumentException)
+                    {
+                        Untrack(trackedSession.Info.SessionId);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine(ex);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex);
+            }
         }
     }
 }
